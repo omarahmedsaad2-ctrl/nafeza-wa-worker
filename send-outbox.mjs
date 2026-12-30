@@ -1,9 +1,12 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import makeWASocket, { DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from '@whiskeysockets/baileys';
 import pino from 'pino';
+
+dns.setDefaultResultOrder('ipv4first');
 
 const SESSION_ID = 'primary';
 const MAX_ATTEMPTS = 5;
@@ -96,19 +99,27 @@ function writeDirFiles(dir, filesObj) {
 
 async function downloadTelegramFile(fileId) {
   if (!fileId) return null;
-  const infoRes = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getFile`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ file_id: fileId }),
-    signal: AbortSignal.timeout(15000)
-  });
-  const info = await infoRes.json();
-  if (!info?.ok || !info?.result?.file_path) return null;
-  const fileRes = await fetch(`https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN}/${info.result.file_path}`, {
-    signal: AbortSignal.timeout(30000)
-  });
-  if (!fileRes.ok) return null;
-  return Buffer.from(await fileRes.arrayBuffer());
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      const infoRes = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getFile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ file_id: fileId }),
+        signal: AbortSignal.timeout(15000)
+      });
+      const info = await infoRes.json();
+      if (!info?.ok || !info?.result?.file_path) return null;
+      const fileRes = await fetch(`https://api.telegram.org/file/bot${TELEGRAM_BOT_TOKEN}/${info.result.file_path}`, {
+        signal: AbortSignal.timeout(30000)
+      });
+      if (!fileRes.ok) return null;
+      return Buffer.from(await fileRes.arrayBuffer());
+    } catch (err) {
+      if (attempt === 2) throw err;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }
+  return null;
 }
 
 async function resetStaleSending() {
@@ -228,9 +239,11 @@ async function main() {
         await markRow(row, 'sent');
         console.log(`Sent outbox id=${row.id}`);
       } catch (err) {
+        const cause = err?.cause?.code || err?.cause?.message || '';
+        const detail = cause ? `${err?.message || 'send_error'} (${cause})` : (err?.message || 'send_error');
         const nextStatus = Number(row.attempts || 0) >= MAX_ATTEMPTS ? 'failed' : 'pending';
-        await markRow(row, nextStatus, err?.message || 'send_error');
-        console.error(`Failed outbox id=${row.id}: ${err?.message || err}`);
+        await markRow(row, nextStatus, detail);
+        console.error(`Failed outbox id=${row.id}: ${detail}`);
       }
     }
 
