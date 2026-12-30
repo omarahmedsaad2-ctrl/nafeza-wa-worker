@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import makeWASocket, { DisconnectReason, useMultiFileAuthState } from '@whiskeysockets/baileys';
+import makeWASocket, { DisconnectReason, fetchLatestBaileysVersion, useMultiFileAuthState } from '@whiskeysockets/baileys';
 import pino from 'pino';
 
 const SESSION_ID = 'primary';
@@ -179,10 +179,12 @@ async function main() {
   try {
     writeDirFiles(authDir, decryptSession(sessionRows[0]));
     const { state, saveCreds } = await useMultiFileAuthState(authDir);
+    const { version } = await fetchLatestBaileysVersion();
     sock = makeWASocket({
+      version,
       auth: state,
       logger: pino({ level: 'silent' }),
-      browser: ['Nafeza Archive', 'Chrome', '1.0.0'],
+      browser: ['Ubuntu', 'Chrome', '20.0.04'],
       markOnlineOnConnect: false,
       syncFullHistory: false
     });
